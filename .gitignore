@@ -1,0 +1,17 @@
+**/bin/
+**/obj/
+.vs/
+artifacts/
+*.user
+*.key
+*.dpapi
+*.zip
+*.exe
+*.log
+*.db
+.env*
+**/report.json
+**/profile.json
+**/config.yaml
+*.pfx
+*.pem
