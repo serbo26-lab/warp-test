@@ -4,7 +4,7 @@
   <Border DockPanel.Dock="Top" Background="#122E44" Padding="28,18">
    <DockPanel>
     <Border DockPanel.Dock="Right" Background="#21425A" CornerRadius="15" VerticalAlignment="Center" Padding="14,6">
-     <TextBlock Text="Windows  x64    /    0.1.0" Foreground="#C0DBE7" FontSize="13"/>
+     <TextBlock Text="Windows  x64    /    0.1.1" Foreground="#C0DBE7" FontSize="13"/>
     </Border>
     <Border Background="#1CD6B7" CornerRadius="11" Width="44" Height="44" Margin="0,0,14,0">
      <Path Stroke="#10334B" StrokeThickness="3" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M0,15 L6,15 10,4 16,24 21,12 28,12"/>
@@ -66,7 +66,7 @@
         </UniformGrid>
        </StackPanel>
       </Border>
-      <TextBlock Style="{StaticResource Hint}" Margin="4,12,4,0" Text="Программа создаёт временные туннели для запросов к Cloudflare. Интернет других приложений не переключается. Отчёт сохраняется локально и передаётся только вами."/>
+      <TextBlock Style="{StaticResource Hint}" Margin="4,12,4,0" Text="Тест использует временные туннели к Cloudflare только для своих запросов. Отчёт MD обновляется рядом с программой после каждой попытки. При завершении или остановке там же сохраняется ZIP. Автоматической отправки нет."/>
      </StackPanel>
     </ScrollViewer>
    </TabItem>
@@ -134,11 +134,13 @@
       </DataGrid.Columns>
      </DataGrid>
      <StackPanel Grid.Row="2" Margin="0,10,0,0">
-      <TextBlock Style="{StaticResource Hint}" Text="Архив содержит город, провайдера, тип сети, время запросов, параметры тестов и содержимое тестовых пакетов. Не вводите личные данные в эти поля."/>
+      <TextBlock x:Name="SavedInfo" TextWrapping="Wrap" Foreground="{StaticResource Teal}" FontSize="13" Margin="0,0,0,6"/>
+      <TextBlock Style="{StaticResource Hint}" Text="В отчёты входят город, провайдер, тип сети, время и параметры тестов. В ZIP также есть содержимое тестовых пакетов. Не вводите личные данные в эти поля."/>
       <WrapPanel Margin="0,12,0,0">
        <Button Content="Открыть серию" x:Name="History" Click="HistoryClick" Margin="0,0,10,0"/>
        <Button Content="Продолжить" x:Name="Resume" IsEnabled="False" Click="ResumeClick" Margin="0,0,10,0"/>
-       <Button Content="Сохранить отчёт" x:Name="Export" IsEnabled="False" Click="ExportClick" Background="{StaticResource Teal}" Foreground="White"/>
+       <Button Content="Папка отчёта" x:Name="ShowFolder" IsEnabled="False" Click="ShowFolderClick" Margin="0,0,10,0"/>
+       <Button Content="Сохранить как…" x:Name="Export" IsEnabled="False" Click="ExportClick" Background="{StaticResource Teal}" Foreground="White"/>
       </WrapPanel>
      </StackPanel>
     </Grid>

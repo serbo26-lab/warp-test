@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
@@ -11,10 +10,11 @@ public sealed record Score(string Group,string Code,int Attempts,int Successful,
 {
     public double Rate=>100.0*Successful/Attempts;
 }
-public sealed class Study
+public sealed partial class Study
 {
     public int Schema {get;init;}=1;
-    public string Version {get;init;}="0.1.0";
+    public const string CurrentVersion="0.1.1";
+    public string Version {get;init;}=CurrentVersion;
     public string Core {get;init;}=Runner.CoreVersion;
     public string Windows {get;init;}=Environment.OSVersion.Version.ToString();
     public Guid Id {get;init;}=Guid.NewGuid();
@@ -29,7 +29,7 @@ public sealed class Study
     public List<Measurement> Results {get;init;}=[];
     public List<DateTimeOffset> Starts {get;init;}=[];
     public bool Complete=>Results.Count==Plan.Count;
-    public string Name=>$"Report_{Created:yyyyMMdd_HHmm}_{Id.ToString("N")[..8]}";
+    public string Name=>$"Report_{Created:yyyyMMdd_HHmmss}_{Id.ToString("N")[..8]}";
     public static string Storage=>Path.Combine(Registration.Folder,"history");
 
     public void Save()
@@ -43,10 +43,10 @@ public sealed class Study
     }
     public static Study Read(string path)
     {
-        using var file=File.OpenRead(path);
+        using var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
         using var gz=new GZipStream(file,CompressionMode.Decompress);
         var s=JsonSerializer.Deserialize<Study>(gz)??throw new InvalidDataException();
-        if(s.Schema!=1||s.Version!="0.1.0"||s.Plan.Count is <1 or >2000||s.Results.Count>s.Plan.Count)
+        if(s.Schema!=1||s.Version is not ("0.1.0" or CurrentVersion)||s.Plan.Count is <1 or >2000||s.Results.Count>s.Plan.Count)
             throw new InvalidDataException();
         return s;
     }
@@ -63,19 +63,18 @@ public sealed class Study
         "A"=>"A   6 / 10 / 50", "B"=>"B   12 / 24 / 1250 + I2–I5",
         "C"=>"C   6 / 10 / 50 + I2–I5","D"=>"D   12 / 24 / 1250",_=>code};
 
-    public void Export(string path)
+    void WriteZip(Stream stream)
     {
-        using var stream=File.Create(path);
-        using var archive=new ZipArchive(stream,ZipArchiveMode.Create);
-        void Text(string file,string body,bool bom=false){
-            using var w=new StreamWriter(archive.CreateEntry(file).Open(),new UTF8Encoding(bom));
+        using var archive=new ZipArchive(stream,ZipArchiveMode.Create,true);
+        void Text(string file,string body){
+            using var w=new StreamWriter(archive.CreateEntry(file).Open());
             w.Write(body);
         }
         var scores=Scores();
         using(var json=archive.CreateEntry("report.json").Open())
             JsonSerializer.Serialize(json,new{Schema,Id,Created,Version,Core,Windows,Mode,Timeout,Participant,UdpPort,Manual,Complete,
                 Planned=Plan.Count,Starts,Scores=scores,Results});
-        var csv=new StringBuilder("run;group;variant;stage;utc;jc;jmin;jmax;pause_s;actual_pause_ms;start_to_start_ms;sent;accepted;cookie;dns_errors;status;success;ms;bytes;reason;udp_out;udp_in;udp_dropped\r\n");
+        Text("report.md",Markdown());
         var log=new StringBuilder();
         log.AppendLine($"id={Id} version={Version} core={Core} trials={Results.Count}/{Plan.Count} timeout={Timeout}s");
         foreach(var m in Results){
@@ -84,15 +83,13 @@ public sealed class Study
             log.AppendLine($"  gapMs={m.GapMs} startPeriodMs={m.PeriodMs} handshakeTx={m.Sent} handshakeRx={m.Accepted} cookies={m.Cookie} dnsErrors={m.DnsErrors} udpOut={m.UdpSent} udpIn={m.UdpReceived} dropped={m.Dropped}");
             foreach(var r in m.Samples){
                 log.AppendLine($"  {r.Start:O} {r.Stage} http={r.Status} ms={r.ElapsedMs} bytes={r.Bytes} result={r.Reason}");
-                csv.AppendLine(string.Join(";",m.Number,t.Group,t.Code,r.Stage,r.Start.ToString("O"),t.Profile.Jc,t.Profile.Jmin,t.Profile.Jmax,
-                    t.Pause,m.GapMs,m.PeriodMs,m.Sent,m.Accepted,m.Cookie,m.DnsErrors,r.Status,r.Success,r.ElapsedMs,r.Bytes,r.Reason,m.UdpSent,m.UdpReceived,m.Dropped));
             }
         }
-        Text("results.csv",csv.ToString(),true);Text("diagnostics.log",log.ToString());
+        Text("diagnostics.log",log.ToString());
         string Esc(string s)=>WebUtility.HtmlEncode(s);
         var html=new StringBuilder("<!doctype html><html lang=ru><meta charset=utf-8><title>Original Network Tester</title><style>body{font:16px system-ui;color:#15304a;margin:5% auto;max-width:980px}td,th{padding:10px;text-align:right}table{width:100%;border-collapse:collapse}td:first-child,th:first-child{text-align:left}th{background:#164555;color:white}tr:nth-child(even){background:#e8f6f5}h2{color:#007269}</style><h1>Original Network Tester</h1>");
         html.Append($"<p>{Esc(Participant.Provider)} — {Esc(Participant.City)}. {Esc(Participant.Network)}</p><p>{Created:u}. Выполнено {Results.Count} из {Plan.Count}. Тайм-аут {Timeout} с.</p>");
-        html.Append("<p>В зачёт идёт первый запрос каждой попытки. Медиана рассчитана для успешных ответов. Запуски с конфликтами параметров отмечены в журнале. Повторные запросы после обрыва смотрите в results.csv.</p>");
+        html.Append("<p>В зачёт идёт первый запрос каждой попытки. Медиана рассчитана для успешных ответов. Запуски с конфликтами параметров отмечены в журнале. Повторные запросы после обрыва смотрите в report.md.</p>");
         foreach(var block in scores.GroupBy(x=>x.Group)){
             html.Append($"<h2>{Esc(block.Key)}</h2><table><tr><th>Вариант</th><th>Успехи</th><th>Доля</th><th>До 1 с</th><th>Медиана, мс</th></tr>");
             foreach(var v in block)

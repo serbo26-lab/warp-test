@@ -50,10 +50,44 @@ try{
     sample.Save();
     var saved=Study.Read(path);
     Require(saved.Results.Count==4&&!saved.Complete&&saved.Plan.Count==48&&saved.LocalMarker==sample.LocalMarker,"resume");
+    var earlier=new Study{Participant=sample.Participant,Version="0.1.0",Plan=quick,Results=saved.Results};
+    var oldFile=Path.Combine(temp.FullName,"previous.json.gz");
+    using(var gzip=new GZipStream(File.Create(oldFile),CompressionLevel.Fastest))
+        JsonSerializer.Serialize(gzip,earlier);
+    Require(Study.Read(oldFile).Results.Count==4,"version 0.1.0");
+    var mainFolder=Path.Combine(temp.FullName,"Проверка с пробелами");
+    var backup=Path.Combine(temp.FullName,"backup");
+    var auto=saved.AutoSave(false,mainFolder,backup)!;
+    var markdown=File.ReadAllText(auto.MarkdownPath);
+    Require(auto.Folder==mainFolder&&!auto.WithArchive&&!Directory.Exists(backup),"save near executable");
+    Require(!markdown.Contains("<script>")&&markdown.Contains("3 из 4")&&markdown.Contains("Тайм-аут")&&markdown.Contains("500 мс"),"Markdown contents");
+    Require(!File.Exists(Path.ChangeExtension(auto.MarkdownPath,".zip")),"only markdown while running");
+    saved.Results.Add(Fake(5,quick[4],451,true));
+    var stopReport=saved.AutoSave(true,mainFolder,backup)!;
+    Require(stopReport.WithArchive&&stopReport.MarkdownPath==auto.MarkdownPath&&Directory.GetFiles(mainFolder).Length==2,"same report on stop");
+    Require(File.ReadAllText(auto.MarkdownPath).Contains("5 из 48 шагов"),"latest snapshot on stop");
+    var lockedPath=Path.Combine(temp.FullName,"not-a-directory");
+    File.WriteAllText(lockedPath,"keep");
+    var fallback=saved.AutoSave(true,lockedPath,backup)!;
+    Require(fallback.InBackupFolder&&fallback.WithArchive&&fallback.Folder==backup&&File.ReadAllText(lockedPath)=="keep","read-only fallback");
+    Require(saved.AutoSave(true,lockedPath,lockedPath)==null,"no writable path");
+    using(var locked=File.OpenRead(auto.MarkdownPath)){
+        var whenLocked=saved.AutoSave(false,mainFolder,backup)!;
+        Require(whenLocked.InBackupFolder&&Directory.GetFiles(mainFolder,"*.tmp").Length==0,"locked report");
+    }
+    for(int i=saved.Results.Count;i<quick.Count;i++)saved.Results.Add(Fake(i+1,quick[i],111,true));
+    saved.AutoSave(true,mainFolder,backup);
+    Require(File.ReadAllText(auto.MarkdownPath).Contains("Серия завершена")&&Directory.GetFiles(mainFolder).Length==2,"complete snapshot after resume");
+    using(var finished=ZipFile.OpenRead(Path.ChangeExtension(auto.MarkdownPath,".zip"))){
+        using var reader=new StreamReader(finished.GetEntry("report.md")!.Open());
+        Require(reader.ReadToEnd()==File.ReadAllText(auto.MarkdownPath),"zip matches automatic Markdown");
+    }
+    var other=earlier.AutoSave(false,mainFolder,backup)!;
+    Require(other.MarkdownPath!=auto.MarkdownPath&&Directory.GetFiles(mainFolder,"*.md").Length==2,"separate series");
     string report=Path.Combine(temp.FullName,"test.zip");
     sample.Export(report);
     using(var zip=ZipFile.OpenRead(report)){
-        Require(zip.Entries.Count==4,"files");
+        Require(zip.Entries.Count==4&&zip.GetEntry("report.md")!=null&&zip.GetEntry("results.csv")==null,"files");
         foreach(var entry in zip.Entries){
             using var reader=new StreamReader(entry.Open());
             var str=reader.ReadToEnd();

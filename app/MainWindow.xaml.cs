@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     readonly Dictionary<string,Control> fields=[];
     CancellationTokenSource? active;
     Study? study;
+    string? reportFolder;
     bool closing,ready;
 
     public MainWindow()
@@ -175,6 +176,8 @@ public partial class MainWindow : Window
             }
         }catch(FormatException ex){Tabs.SelectedIndex=1;Warn(ex.Message);return;}
         var current=study!;
+        SetLocation(null,"Отчёт появится после первой завершённой попытки.");
+        int previousCount=current.Results.Count;
         active=new();var token=active.Token;Busy(true);Tabs.SelectedIndex=0;
         try{
             State.Text="Подготовка";Detail.Text="Проверяем ядро и адрес сервера…";UpdateView();
@@ -183,21 +186,52 @@ public partial class MainWindow : Window
             while(!current.Complete){
                 int num=current.Results.Count+1;var trial=current.Plan[num-1];
                 State.Text=$"Проверка {num} из {current.Plan.Count}";
-                Detail.Text=trial.Recovery?"Простой и имитация обрыва только внутри теста":$"{Category(trial.Group)}   {trial.Code}    /    Пауза {trial.Pause} с";
+                Detail.Text=trial.Recovery?"Простой и имитация обрыва только внутри теста":$"{Study.Category(trial.Group)}   {trial.Code}    /    Пауза {trial.Pause} с";
                 var m=await Task.Run(()=>runner.Measure(num,trial,token),token);
-                current.Results.Add(m);await Task.Run(current.Save);UpdateView();
+                current.Results.Add(m);
+                await Task.Run(current.Save);
+                if(!current.Complete)await SaveReports(current,false);
+                UpdateView();
             }
-            State.Text="Проверка завершена";Detail.Text="Архив можно сохранить на вкладке «Результаты».";Tabs.SelectedIndex=3;
-        }catch(OperationCanceledException){State.Text="Остановлено";Detail.Text="Завершённые попытки сохранены. Продолжение доступно на вкладке «Результаты».";}
+            State.Text="Проверка завершена";Detail.Text="Сохраняем отчёты…";Tabs.SelectedIndex=3;
+        }catch(OperationCanceledException){State.Text="Остановлено";Detail.Text="Продолжение доступно на вкладке «Результаты».";}
         catch(Exception ex){State.Text="Проверка прервана";Detail.Text=ex switch{
             System.Net.Sockets.SocketException=>"Не удалось определить адрес сервера. Проверьте сеть и DNS.",
             FileNotFoundException or DirectoryNotFoundException or InvalidDataException=>"Проверьте, что архив распакован полностью и ядро не изменено.",
             _=>"Проверьте доступ к локальному процессу и папке данных. Код: "+ex.GetType().Name};}
-        finally{Finish();}
+        finally{
+            try{
+                if(current.Results.Count>previousCount){
+                    bool ok=await SaveReports(current,true);
+                    if(!ok)Detail.Text="Автосохранение неполное. Нажмите «Сохранить как…» на вкладке «Результаты».";
+                    else if(current.Complete)Detail.Text="Отчёты MD и ZIP сохранены. Открыть папку можно на вкладке «Результаты».";
+                }
+            }finally{Finish();}
+        }
     }
-    static string Category(string g)=>g switch{
-        "comparison"=>"Сравнение","positions"=>"Поля I","sizes"=>"Размеры","combos"=>"Сочетания J",
-        "interval"=>"Интервалы","recovery"=>"Обрыв","warmup"=>"Прогрев","custom"=>"Свой набор",_=>g.ToUpperInvariant()};
+    void SetLocation(string? directory,string message){
+        reportFolder=directory;
+        ShowFolder.IsEnabled=directory!=null;
+        SavedInfo.Text=message;
+    }
+    async Task<bool> SaveReports(Study current,bool archive){
+        try{
+            var saved=await Task.Run(()=>current.AutoSave(archive));
+            if(saved!=null){
+                string label=saved.WithArchive?"MD и ZIP":"MD";
+                string location=saved.InBackupFolder?"Резервная папка. ":"";
+                SetLocation(saved.Folder,$"{location}{label} · {saved.MarkdownPath}");
+                return !archive||saved.WithArchive;
+            }
+        }catch(Exception){ /* Export errors must not interrupt measurements or window shutdown. */ }
+        SetLocation(null,"Не удалось обновить отчёт. После остановки выберите «Сохранить как…».");
+        return false;
+    }
+    void ShowFolderClick(object sender,RoutedEventArgs e){
+        if(reportFolder==null)return;
+        try{Process.Start(new ProcessStartInfo(reportFolder){UseShellExecute=true});}
+        catch{Warn("Не удалось открыть папку отчёта.");}
+    }
     void UpdateView(){
         if(study==null)return;
         var a=study.Results.Where(Study.Counted).ToArray();
@@ -212,14 +246,19 @@ public partial class MainWindow : Window
         var winner=scores.FirstOrDefault(x=>x.Group=="comparison"&&x.Successful>0);
         Best.Text=winner==null?"Показан первый запрос каждой попытки без прогрева. Подробности — в отчёте.":
             $"Лучший результат среди A–D сейчас у {Study.Description(winner.Code)}. Успешно {winner.Successful} из {winner.Attempts}.";
-        GridResults.ItemsSource=scores.Select(x=>new{Category=Category(x.Group),Label=Study.Description(x.Code),
+        GridResults.ItemsSource=scores.Select(x=>new{Category=Study.Category(x.Group),Label=Study.Description(x.Code),
             Count=$"{x.Successful}/{x.Attempts}",Rate=$"{x.Rate:F1}%",x.Fast,Time=x.MedianMs is int t?$"{t} мс":"—"}).ToList();
     }
     void ExportClick(object sender,RoutedEventArgs e){
         if(study==null)return;
-        var dialog=new SaveFileDialog{FileName=study.Name+".zip",Filter="ZIP (*.zip)|*.zip"};
+        var dialog=new SaveFileDialog{FileName=study.Name,InitialDirectory=reportFolder??AppContext.BaseDirectory,
+            Filter="Отчёт Markdown (*.md)|*.md|Полный архив (*.zip)|*.zip",AddExtension=true};
         if(dialog.ShowDialog()!=true)return;
-        try{study.Export(dialog.FileName);State.Text="Архив сохранён";Detail.Text="Передайте файл организатору теста вручную.";}
+        try{
+            study.Export(dialog.FileName);
+            SetLocation(Path.GetDirectoryName(dialog.FileName),dialog.FileName);
+            State.Text="Отчёт сохранён";Detail.Text="Передайте файл организатору теста вручную.";
+        }
         catch{Warn("Не удалось записать файл. Проверьте доступ к папке.");}
     }
     void HistoryClick(object sender,RoutedEventArgs e){
@@ -230,6 +269,7 @@ public partial class MainWindow : Window
             var path=Path.GetFullPath(dialog.FileName);
             if(!string.Equals(Path.GetDirectoryName(path),Study.Storage,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();
             study=Study.Read(path);UpdateView();Busy(false);
+            SetLocation(null,"Серия из истории. Для экспорта нажмите «Сохранить как…».");
             State.Text=study.Complete?"Серия завершена":"Серия приостановлена";
             Detail.Text=$"{study.Created.LocalDateTime:g}   {study.Participant.City}   {study.Participant.Provider}";
         }catch{Warn("Не удалось открыть серию. Выберите сохранённую запись в папке истории.");}

@@ -6,6 +6,7 @@ artifacts/
 *.key
 *.dpapi
 *.zip
+Report_*.md
 *.exe
 *.log
 *.db
