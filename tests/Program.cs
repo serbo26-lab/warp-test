@@ -73,22 +73,33 @@ if(args.Length==4&&args[2]=="--core"){
         Reserved=[0,0,0],Server="127.0.0.1",Port=((System.Net.IPEndPoint)udp.Client.LocalEndPoint!).Port};
     using var stop=new CancellationTokenSource(15000);
     var runner=await Runner.Create(args[3],isolated,20,stop.Token);
+    System.Diagnostics.Process FindChild(){
+        foreach(var proc in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(args[3]))){
+            try{
+                if(string.Equals(proc.MainModule?.FileName,Path.GetFullPath(args[3]),StringComparison.OrdinalIgnoreCase)){
+                    _=proc.Handle; // Pin this instance before cancellation, even if its PID is recycled.
+                    return proc;
+                }
+            }catch(System.ComponentModel.Win32Exception){ /* unrelated process without access */ }
+            catch(InvalidOperationException){ /* an unrelated process has exited */ }
+            proc.Dispose();
+        }
+        throw new Exception("Local test process not found while sending UDP");
+    }
     var run=runner.Measure(1,new Trial("custom","test",Plans.B,Recovery:true),stop.Token);
+    System.Diagnostics.Process? child=null;
     try {
         var first=udp.ReceiveAsync(stop.Token).AsTask();
         await Task.WhenAny(first,run);
         if(run.IsCompleted)await run;
         Require((await first).Buffer.Length>0,"local UDP");
+        child=FindChild();
     } finally {
         stop.Cancel();
         try{await run;throw new Exception("cancellation");}catch(OperationCanceledException){}
     }
     Require(run.IsCanceled,"stop");
-    foreach(var proc in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(args[3]))){
-        using(proc)try{
-            Require(!string.Equals(proc.MainModule?.FileName,Path.GetFullPath(args[3]),StringComparison.OrdinalIgnoreCase),"orphan");
-        }catch(System.ComponentModel.Win32Exception){ /* unrelated process without access */ }
-    }
+    using(child)Require(child.WaitForExit(3000),"orphan");
     Console.WriteLine("Local engine and cancellation OK");
 }
 Console.WriteLine("OK");
