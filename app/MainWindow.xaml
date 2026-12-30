@@ -4,8 +4,12 @@
   <Border DockPanel.Dock="Top" Background="#122E44" Padding="28,18">
    <DockPanel>
     <Border DockPanel.Dock="Right" Background="#21425A" CornerRadius="15" VerticalAlignment="Center" Padding="14,6">
-     <TextBlock Text="Windows  x64    /    0.1.1" Foreground="#C0DBE7" FontSize="13"/>
+     <TextBlock Text="Windows  x64    /    0.1.2" Foreground="#C0DBE7" FontSize="13"/>
     </Border>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,14,0" VerticalAlignment="Center">
+     <TextBlock><Hyperlink Foreground="White" Click="GuideClick">Инструкция</Hyperlink></TextBlock>
+     <TextBlock Margin="14,0,0,0"><Hyperlink Foreground="White" Click="LicensesClick">Лицензии</Hyperlink></TextBlock>
+    </StackPanel>
     <Border Background="#1CD6B7" CornerRadius="11" Width="44" Height="44" Margin="0,0,14,0">
      <Path Stroke="#10334B" StrokeThickness="3" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M0,15 L6,15 10,4 16,24 21,12 28,12"/>
     </Border>
@@ -37,7 +41,7 @@
          <ComboBox x:Name="Network" SelectedIndex="0">
           <ComboBoxItem>Домашняя</ComboBoxItem><ComboBoxItem>Мобильная</ComboBoxItem><ComboBoxItem>Корпоративная</ComboBoxItem><ComboBoxItem>Другая</ComboBoxItem>
          </ComboBox>
-         <TextBlock Text="Провайдер и город нужны только для сравнения отчётов. Можно оставить пустыми." Style="{StaticResource Hint}" Margin="0,14,0,0"/>
+         <TextBlock Text="Укажите провайдера и город для сравнения разных сетей. Без них в отчёте будет только тип сети." Style="{StaticResource Hint}" Margin="0,14,0,0"/>
         </StackPanel>
        </Border>
        <Border Style="{StaticResource Card}" Grid.Column="2">
@@ -66,7 +70,7 @@
         </UniformGrid>
        </StackPanel>
       </Border>
-      <TextBlock Style="{StaticResource Hint}" Margin="4,12,4,0" Text="Тест использует временные туннели к Cloudflare только для своих запросов. Отчёт MD обновляется рядом с программой после каждой попытки. При завершении или остановке там же сохраняется ZIP. Автоматической отправки нет."/>
+      <TextBlock Style="{StaticResource Hint}" Margin="4,12,4,0" Text="Тест использует временные туннели к Cloudflare только для своих запросов. После каждой попытки рядом с программой обновляется один файл Report_….json. Отправьте его организатору вручную."/>
      </StackPanel>
     </ScrollViewer>
    </TabItem>
@@ -135,7 +139,7 @@
      </DataGrid>
      <StackPanel Grid.Row="2" Margin="0,10,0,0">
       <TextBlock x:Name="SavedInfo" TextWrapping="Wrap" Foreground="{StaticResource Teal}" FontSize="13" Margin="0,0,0,6"/>
-      <TextBlock Style="{StaticResource Hint}" Text="В отчёты входят город, провайдер, тип сети, время и параметры тестов. В ZIP также есть содержимое тестовых пакетов. Не вводите личные данные в эти поля."/>
+      <TextBlock Style="{StaticResource Hint}" Text="Для отправки достаточно одного JSON. В него входят город, провайдер, тип сети, время, параметры и содержимое тестовых пакетов. Не вводите личные данные в эти поля."/>
       <WrapPanel Margin="0,12,0,0">
        <Button Content="Открыть серию" x:Name="History" Click="HistoryClick" Margin="0,0,10,0"/>
        <Button Content="Продолжить" x:Name="Resume" IsEnabled="False" Click="ResumeClick" Margin="0,0,10,0"/>

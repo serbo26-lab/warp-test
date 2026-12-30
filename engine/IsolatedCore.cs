@@ -51,11 +51,16 @@ public sealed class Runner
     readonly int timeout;
     DateTimeOffset? previousStart,previousEnd;
 
+    public static async Task VerifyCore(string path,CancellationToken cancel)
+    {
+        using var stream=File.OpenRead(path);
+        if(Convert.ToHexString(await SHA256.HashDataAsync(stream,cancel).ConfigureAwait(false))!=Expected)throw new InvalidDataException("Проверка ядра не пройдена.");
+    }
+
     public static async Task<Runner> Create(string path,Identity id,int seconds,CancellationToken cancel)
     {
         if(!id.Valid()||seconds is <1 or >30)throw new InvalidDataException();
-        using var stream=File.OpenRead(path);
-        if(Convert.ToHexString(await SHA256.HashDataAsync(stream,cancel))!=Expected)throw new InvalidDataException("Проверка ядра не пройдена.");
+        await VerifyCore(path,cancel);
         var servers=await Dns.GetHostAddressesAsync(id.Server,AddressFamily.InterNetwork,cancel);
         if(servers.Length==0)throw new SocketException();
         return new(path,id,servers[0],seconds);

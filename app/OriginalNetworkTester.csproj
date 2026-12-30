@@ -4,6 +4,7 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <IncludeAllContentForSelfExtract Condition="'$(PortableAssets)' != ''">true</IncludeAllContentForSelfExtract>
     <OutputType>WinExe</OutputType>
     <AssemblyName>Original Network Tester</AssemblyName>
     <RootNamespace>OriginalNetworkTester</RootNamespace>
@@ -11,4 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../engine/Tester.csproj" /></ItemGroup>
+  <ItemGroup Condition="'$(PortableAssets)' != ''">
+    <Content Include="$(PortableAssets)/**/*" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="Always" />
+  </ItemGroup>
 </Project>

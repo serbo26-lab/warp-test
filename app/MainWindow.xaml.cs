@@ -114,6 +114,12 @@ public partial class MainWindow : Window
         try{Process.Start(new ProcessStartInfo(Registration.Terms){UseShellExecute=true});}catch{Warn(Registration.Terms);}
     }
     void Warn(string message)=>MessageBox.Show(this,message,Title,MessageBoxButton.OK,MessageBoxImage.Information);
+    void GuideClick(object sender,RoutedEventArgs e)=>OpenDocument("START.txt");
+    void LicensesClick(object sender,RoutedEventArgs e)=>OpenDocument("licenses");
+    void OpenDocument(string name){
+        try{Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,name)){UseShellExecute=true});}
+        catch{Warn("Не удалось открыть встроенные материалы.");}
+    }
     void Busy(bool busy){
         PlanPanel.IsEnabled=Basics.IsEnabled=Options.IsEnabled=Accounts.IsEnabled=History.IsEnabled=Start.IsEnabled=!busy;
         Export.IsEnabled=!busy&&study?.Results.Count>0;
@@ -183,28 +189,33 @@ public partial class MainWindow : Window
             State.Text="Подготовка";Detail.Text="Проверяем ядро и адрес сервера…";UpdateView();
             var runner=await Task.Run(()=>Runner.Create(Path.Combine(AppContext.BaseDirectory,"engine","mihomo.exe"),id,current.Timeout,token),token);
             current.Starts.Add(DateTimeOffset.UtcNow);
+            current.StopReason=null;
             while(!current.Complete){
                 int num=current.Results.Count+1;var trial=current.Plan[num-1];
                 State.Text=$"Проверка {num} из {current.Plan.Count}";
                 Detail.Text=trial.Recovery?"Простой и имитация обрыва только внутри теста":$"{Study.Category(trial.Group)}   {trial.Code}    /    Пауза {trial.Pause} с";
                 var m=await Task.Run(()=>runner.Measure(num,trial,token),token);
                 current.Results.Add(m);
-                await Task.Run(current.Save);
-                if(!current.Complete)await SaveReports(current,false);
+                if(!current.Complete)await SaveReport(current);
                 UpdateView();
             }
-            State.Text="Проверка завершена";Detail.Text="Сохраняем отчёты…";Tabs.SelectedIndex=3;
-        }catch(OperationCanceledException){State.Text="Остановлено";Detail.Text="Продолжение доступно на вкладке «Результаты».";}
-        catch(Exception ex){State.Text="Проверка прервана";Detail.Text=ex switch{
+            State.Text="Проверка завершена";Detail.Text="Сохраняем отчёт…";Tabs.SelectedIndex=3;
+        }catch(OperationCanceledException) when(token.IsCancellationRequested){
+            current.StopReason=closing?"window-closed":"user-stop";
+            State.Text="Остановлено";Detail.Text="Проверьте сохранённые результаты на вкладке «Результаты».";
+        }
+        catch(Exception ex){
+            current.StopReason="error-"+ex.GetType().Name;
+            State.Text="Проверка прервана";Detail.Text=ex switch{
             System.Net.Sockets.SocketException=>"Не удалось определить адрес сервера. Проверьте сеть и DNS.",
             FileNotFoundException or DirectoryNotFoundException or InvalidDataException=>"Проверьте, что архив распакован полностью и ядро не изменено.",
             _=>"Проверьте доступ к локальному процессу и папке данных. Код: "+ex.GetType().Name};}
         finally{
             try{
                 if(current.Results.Count>previousCount){
-                    bool ok=await SaveReports(current,true);
-                    if(!ok)Detail.Text="Автосохранение неполное. Нажмите «Сохранить как…» на вкладке «Результаты».";
-                    else if(current.Complete)Detail.Text="Отчёты MD и ZIP сохранены. Открыть папку можно на вкладке «Результаты».";
+                    bool ok=await SaveReport(current);
+                    if(!ok)Detail.Text="Не удалось обновить JSON. Нажмите «Сохранить как…» на вкладке «Результаты».";
+                    else if(current.Complete)Detail.Text="Готово. Передайте организатору один файл JSON.";
                 }
             }finally{Finish();}
         }
@@ -214,14 +225,15 @@ public partial class MainWindow : Window
         ShowFolder.IsEnabled=directory!=null;
         SavedInfo.Text=message;
     }
-    async Task<bool> SaveReports(Study current,bool archive){
+    async Task<bool> SaveReport(Study current){
+        bool historySaved=await Task.Run(current.TrySave);
         try{
-            var saved=await Task.Run(()=>current.AutoSave(archive));
+            var saved=await Task.Run(()=>current.AutoSave());
             if(saved!=null){
-                string label=saved.WithArchive?"MD и ZIP":"MD";
                 string location=saved.InBackupFolder?"Резервная папка. ":"";
-                SetLocation(saved.Folder,$"{location}{label} · {saved.MarkdownPath}");
-                return !archive||saved.WithArchive;
+                string warning=historySaved?"":"История временно недоступна. ";
+                SetLocation(saved.Folder,$"{warning}{location}JSON · {saved.FilePath}");
+                return true;
             }
         }catch(Exception){ /* Export errors must not interrupt measurements or window shutdown. */ }
         SetLocation(null,"Не удалось обновить отчёт. После остановки выберите «Сохранить как…».");
@@ -251,8 +263,8 @@ public partial class MainWindow : Window
     }
     void ExportClick(object sender,RoutedEventArgs e){
         if(study==null)return;
-        var dialog=new SaveFileDialog{FileName=study.Name,InitialDirectory=reportFolder??AppContext.BaseDirectory,
-            Filter="Отчёт Markdown (*.md)|*.md|Полный архив (*.zip)|*.zip",AddExtension=true};
+        var dialog=new SaveFileDialog{FileName=study.Name,InitialDirectory=reportFolder??Study.ProgramFolder,
+            Filter="Полный отчёт (*.json)|*.json|Копия для чтения (*.md)|*.md|Архив прежнего формата (*.zip)|*.zip",AddExtension=true};
         if(dialog.ShowDialog()!=true)return;
         try{
             study.Export(dialog.FileName);
@@ -264,7 +276,7 @@ public partial class MainWindow : Window
     void HistoryClick(object sender,RoutedEventArgs e){
         try{
             Directory.CreateDirectory(Study.Storage);
-            var dialog=new OpenFileDialog{InitialDirectory=Study.Storage,Filter="Сохранённые серии (*.json.gz)|*.json.gz"};
+            var dialog=new OpenFileDialog{InitialDirectory=Study.Storage,Filter="Сохранённые серии (*.json.gz)|*.json.gz|Резервные снимки (*.new)|*.json.gz.new"};
             if(dialog.ShowDialog()!=true)return;
             var path=Path.GetFullPath(dialog.FileName);
             if(!string.Equals(Path.GetDirectoryName(path),Study.Storage,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();

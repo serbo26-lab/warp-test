@@ -7,15 +7,23 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
 $reports = @{}
-foreach ($file in Get-ChildItem -LiteralPath $InputDirectory -Filter '*.zip' -File) {
+foreach ($file in Get-ChildItem -LiteralPath $InputDirectory -File | Where-Object Extension -in '.json','.zip') {
     $archive = $null
     try {
-        $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
-        $entry = $archive.GetEntry('report.json')
-        if (!$entry -or $entry.Length -gt 16777216) { throw 'Missing or oversized report' }
-        $reader = [IO.StreamReader]::new($entry.Open())
+        if ($file.Extension -eq '.zip') {
+            $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+            $entry = $archive.GetEntry('report.json')
+            if (!$entry -or $entry.Length -gt 16777216) { throw 'Missing or oversized report' }
+            $source = $entry.Open()
+            $limit = $entry.Length
+        } else {
+            if ($file.Length -gt 16777216) { throw 'Oversized report' }
+            $source = [IO.File]::Open($file.FullName,'Open','Read',([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+            $limit = $source.Length
+        }
+        $reader = [IO.StreamReader]::new($source)
         try {
-            $buffer = [char[]]::new([int]$entry.Length + 1)
+            $buffer = [char[]]::new([int]$limit + 1)
             $length = $reader.ReadBlock($buffer,0,$buffer.Length)
             if ($length -ge $buffer.Length) { throw 'Unexpected size' }
             $data = ConvertFrom-Json -InputObject ([string]::new($buffer,0,$length))

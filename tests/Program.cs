@@ -55,36 +55,52 @@ try{
     using(var gzip=new GZipStream(File.Create(oldFile),CompressionLevel.Fastest))
         JsonSerializer.Serialize(gzip,earlier);
     Require(Study.Read(oldFile).Results.Count==4,"version 0.1.0");
+    var pendingTrial=Fake(5,quick[4],451,true);
+    using(var locked=File.OpenRead(path)){
+        saved.Results.Add(pendingTrial);
+        Require(!saved.TrySave()&&saved.HistoryWriteErrors==1,"locked history does not abort testing");
+        Require(Study.Read(path).Results.Count==5,"recover newer .new snapshot");
+        saved.Results.RemoveAt(4);
+    }
+    Require(saved.TrySave()&&!File.Exists(path+".new"),"checkpoint after lock release");
+    File.WriteAllText(path+".new","truncated");
+    Require(Study.Read(path).Results.Count==4,"corrupt pending file");
+    Require(saved.TrySave(),"rewrite pending file");
     var mainFolder=Path.Combine(temp.FullName,"Проверка с пробелами");
     var backup=Path.Combine(temp.FullName,"backup");
-    var auto=saved.AutoSave(false,mainFolder,backup)!;
-    var markdown=File.ReadAllText(auto.MarkdownPath);
-    Require(auto.Folder==mainFolder&&!auto.WithArchive&&!Directory.Exists(backup),"save near executable");
+    var auto=saved.AutoSave(mainFolder,backup)!;
+    var markdown=saved.Markdown();
+    Require(auto.Folder==mainFolder&&!Directory.Exists(backup),"save near executable");
     Require(!markdown.Contains("<script>")&&markdown.Contains("3 из 4")&&markdown.Contains("Тайм-аут")&&markdown.Contains("500 мс"),"Markdown contents");
-    Require(!File.Exists(Path.ChangeExtension(auto.MarkdownPath,".zip")),"only markdown while running");
+    Require(auto.FilePath.EndsWith(".json")&&Directory.GetFiles(mainFolder).Length==1,"only JSON while running");
     saved.Results.Add(Fake(5,quick[4],451,true));
-    var stopReport=saved.AutoSave(true,mainFolder,backup)!;
-    Require(stopReport.WithArchive&&stopReport.MarkdownPath==auto.MarkdownPath&&Directory.GetFiles(mainFolder).Length==2,"same report on stop");
-    Require(File.ReadAllText(auto.MarkdownPath).Contains("5 из 48 шагов"),"latest snapshot on stop");
+    saved.StopReason="user-stop";
+    var stopReport=saved.AutoSave(mainFolder,backup)!;
+    Require(stopReport.FilePath==auto.FilePath&&Directory.GetFiles(mainFolder).Length==1,"same report on stop");
+    using(var snapshot=JsonDocument.Parse(File.ReadAllBytes(auto.FilePath))){
+        Require(snapshot.RootElement.GetProperty("Results").GetArrayLength()==5&&
+            snapshot.RootElement.GetProperty("StopReason").GetString()=="user-stop","latest snapshot on stop");
+    }
+    saved.StopReason=null;
     var lockedPath=Path.Combine(temp.FullName,"not-a-directory");
     File.WriteAllText(lockedPath,"keep");
-    var fallback=saved.AutoSave(true,lockedPath,backup)!;
-    Require(fallback.InBackupFolder&&fallback.WithArchive&&fallback.Folder==backup&&File.ReadAllText(lockedPath)=="keep","read-only fallback");
-    Require(saved.AutoSave(true,lockedPath,lockedPath)==null,"no writable path");
-    using(var locked=File.OpenRead(auto.MarkdownPath)){
-        var whenLocked=saved.AutoSave(false,mainFolder,backup)!;
+    var fallback=saved.AutoSave(lockedPath,backup)!;
+    Require(fallback.InBackupFolder&&fallback.Folder==backup&&File.ReadAllText(lockedPath)=="keep","read-only fallback");
+    Require(saved.AutoSave(lockedPath,lockedPath)==null,"no writable path");
+    using(var locked=File.OpenRead(auto.FilePath)){
+        var whenLocked=saved.AutoSave(mainFolder,backup)!;
         Require(whenLocked.InBackupFolder&&Directory.GetFiles(mainFolder,"*.tmp").Length==0,"locked report");
     }
     for(int i=saved.Results.Count;i<quick.Count;i++)saved.Results.Add(Fake(i+1,quick[i],111,true));
-    saved.AutoSave(true,mainFolder,backup);
-    Require(File.ReadAllText(auto.MarkdownPath).Contains("Серия завершена")&&Directory.GetFiles(mainFolder).Length==2,"complete snapshot after resume");
-    using(var finished=ZipFile.OpenRead(Path.ChangeExtension(auto.MarkdownPath,".zip"))){
-        using var reader=new StreamReader(finished.GetEntry("report.md")!.Open());
-        Require(reader.ReadToEnd()==File.ReadAllText(auto.MarkdownPath),"zip matches automatic Markdown");
+    saved.AutoSave(mainFolder,backup);
+    using(var finished=JsonDocument.Parse(File.ReadAllBytes(auto.FilePath))){
+        Require(finished.RootElement.GetProperty("Complete").GetBoolean()&&Directory.GetFiles(mainFolder).Length==1,"complete snapshot after resume");
     }
-    var other=earlier.AutoSave(false,mainFolder,backup)!;
-    Require(other.MarkdownPath!=auto.MarkdownPath&&Directory.GetFiles(mainFolder,"*.md").Length==2,"separate series");
+    var other=earlier.AutoSave(mainFolder,backup)!;
+    Require(other.FilePath!=auto.FilePath&&Directory.GetFiles(mainFolder,"*.json").Length==2,"separate series");
     string report=Path.Combine(temp.FullName,"test.zip");
+    string standalone=Path.Combine(temp.FullName,"test.json");
+    sample.Export(standalone);
     sample.Export(report);
     using(var zip=ZipFile.OpenRead(report)){
         Require(zip.Entries.Count==4&&zip.GetEntry("report.md")!=null&&zip.GetEntry("results.csv")==null,"files");
@@ -95,11 +111,14 @@ try{
             foreach(var key in new[]{"DeviceId","PrivateKey","License","Token","PeerKey","Reserved","private-key"})
                 Require(!str.Contains(key,StringComparison.OrdinalIgnoreCase),"private field "+key);
             if(entry.Name=="summary.html")Require(!str.Contains("<script>"),"escape");
-            if(entry.Name=="report.json")Require(JsonDocument.Parse(str).RootElement.GetProperty("Results").GetArrayLength()==4,"results");
+            if(entry.Name=="report.json")Require(str==File.ReadAllText(standalone)&&JsonDocument.Parse(str).RootElement.GetProperty("Results").GetArrayLength()==4,"standalone file matches full ZIP data");
         }
     }
-    if(args.Length>=2&&args[0]=="--fixture")File.Copy(report,args[1],true);
-}finally{File.Delete(path);temp.Delete(true);}
+    if(args.Length>=2&&args[0]=="--fixture"){
+        File.Copy(standalone,args[1],true);
+        File.Copy(report,Path.ChangeExtension(args[1],".zip"),true);
+    }
+}finally{File.Delete(path);File.Delete(path+".new");temp.Delete(true);}
 if(args.Length==4&&args[2]=="--core"){
     string Key()=>Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
     using var udp=new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,0));

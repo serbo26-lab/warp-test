@@ -13,7 +13,7 @@ public sealed record Score(string Group,string Code,int Attempts,int Successful,
 public sealed partial class Study
 {
     public int Schema {get;init;}=1;
-    public const string CurrentVersion="0.1.1";
+    public const string CurrentVersion="0.1.2";
     public string Version {get;init;}=CurrentVersion;
     public string Core {get;init;}=Runner.CoreVersion;
     public string Windows {get;init;}=Environment.OSVersion.Version.ToString();
@@ -29,6 +29,8 @@ public sealed partial class Study
     public List<Measurement> Results {get;init;}=[];
     public List<DateTimeOffset> Starts {get;init;}=[];
     public bool Complete=>Results.Count==Plan.Count;
+    public string? StopReason {get;set;}
+    public int HistoryWriteErrors {get;set;}
     public string Name=>$"Report_{Created:yyyyMMdd_HHmmss}_{Id.ToString("N")[..8]}";
     public static string Storage=>Path.Combine(Registration.Folder,"history");
 
@@ -36,17 +38,48 @@ public sealed partial class Study
     {
         Directory.CreateDirectory(Storage);
         var path=Path.Combine(Storage,Id.ToString("N")+".json.gz");
-        using(var file=File.Create(path+".new"))
+        // Keep the last complete .new snapshot until the next one is ready.
+        string temp=path+".writing";
+        using(var file=File.Create(temp))
         using(var gz=new GZipStream(file,CompressionLevel.Fastest))
             JsonSerializer.Serialize(gz,this);
-        File.Move(path+".new",path,true);
+        File.Move(temp,path+".new",true);
+        for(int attempt=0;;attempt++){
+            try{File.Move(path+".new",path,true);return;}
+            catch(IOException) when(attempt<2){Thread.Sleep(40*(attempt+1));}
+        }
     }
+    public bool TrySave(){
+        try{Save();return true;}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Security.SecurityException){
+            HistoryWriteErrors++;
+            return false;
+        }
+    }
+
     public static Study Read(string path)
+    {
+        if(path.EndsWith(".new",StringComparison.OrdinalIgnoreCase))path=path[..^4];
+        if(!File.Exists(path))return ReadSnapshot(path+".new");
+        var saved=ReadSnapshot(path);
+        if(File.Exists(path+".new")){
+            try{
+                var pending=ReadSnapshot(path+".new");
+                if(pending.Id==saved.Id && pending.LocalMarker==saved.LocalMarker && pending.Created==saved.Created &&
+                   pending.Plan.Count==saved.Plan.Count && pending.Results.Count>saved.Results.Count)
+                    return pending;
+            }catch(Exception e) when(e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){
+                // A failed or partial write must not hide a valid checkpoint.
+            }
+        }
+        return saved;
+    }
+    static Study ReadSnapshot(string path)
     {
         using var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
         using var gz=new GZipStream(file,CompressionMode.Decompress);
         var s=JsonSerializer.Deserialize<Study>(gz)??throw new InvalidDataException();
-        if(s.Schema!=1||s.Version is not ("0.1.0" or CurrentVersion)||s.Plan.Count is <1 or >2000||s.Results.Count>s.Plan.Count)
+        if(s.Schema!=1||s.Version is not ("0.1.0" or "0.1.1" or CurrentVersion)||s.Plan.Count is <1 or >2000||s.Results.Count>s.Plan.Count)
             throw new InvalidDataException();
         return s;
     }
@@ -63,6 +96,12 @@ public sealed partial class Study
         "A"=>"A   6 / 10 / 50", "B"=>"B   12 / 24 / 1250 + I2–I5",
         "C"=>"C   6 / 10 / 50 + I2–I5","D"=>"D   12 / 24 / 1250",_=>code};
 
+    void WriteJson(Stream stream,Score[] scores)
+    {
+        JsonSerializer.Serialize(stream,new{Schema,Id,Created,Version,Core,Windows,Mode,Timeout,Participant,UdpPort,Manual,Complete,
+            Planned=Plan.Count,Starts,Scores=scores,Results,StopReason,HistoryWriteErrors});
+    }
+
     void WriteZip(Stream stream)
     {
         using var archive=new ZipArchive(stream,ZipArchiveMode.Create,true);
@@ -71,9 +110,7 @@ public sealed partial class Study
             w.Write(body);
         }
         var scores=Scores();
-        using(var json=archive.CreateEntry("report.json").Open())
-            JsonSerializer.Serialize(json,new{Schema,Id,Created,Version,Core,Windows,Mode,Timeout,Participant,UdpPort,Manual,Complete,
-                Planned=Plan.Count,Starts,Scores=scores,Results});
+        using(var json=archive.CreateEntry("report.json").Open())WriteJson(json,scores);
         Text("report.md",Markdown());
         var log=new StringBuilder();
         log.AppendLine($"id={Id} version={Version} core={Core} trials={Results.Count}/{Plan.Count} timeout={Timeout}s");
